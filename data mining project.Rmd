@@ -1,0 +1,120 @@
+```{r}
+library(tidyverse)
+library(factoextra)
+#library(NbClust)
+```
+
+To ensure an unsupervised approach, we removed all outcome-based variables such as Win Percentage, Rank, and Total Wins.To scale this data properly, character variables and GP were removed to prevent any error in scaling. This prevents the model simply grouping teams by their win and loss record. Instead, our model clusters teams based on their on-court performance. This allows us to identify which specific playing styles are most common among championship-winning teams without the model 'knowing' their win-loss record beforehand.
+
+```{r}
+df23 <- read.csv("2022-2023 NBA Team Stats - Sheet1.csv")
+df24 <- read.csv("2023-2024 NBA Team Stats - Sheet1.csv")
+df25 <- read.csv("2024-2025 NBA Team Stats - Sheet1.csv")
+df26 <- read.csv("2025-2026 NBA Team Stats - Sheet1.csv")
+
+team_map <- c("Atl"="Atlanta", "Bos"="Boston", "Bro"="Brooklyn", "Cha"="Charlotte", 
+              "Chi"="Chicago", "Cle"="Cleveland", "Dal"="Dallas", "Den"="Denver", 
+              "Det"="Detroit", "Gol"="Golden State", "Hou"="Houston", "Ind"="Indiana", 
+              "Lac"="LA Clippers", "Lal"="LA Lakers", "Mem"="Memphis", "Mia"="Miami", 
+              "Mil"="Milwaukee", "Min"="Minnesota", "Nor"="New Orleans", "Nyk"="New York", 
+              "Okc"="Oklahoma City", "Orl"="Orlando", "Phi"="Philadelphia", "Pho"="Phoenix", 
+              "Por"="Portland", "Sac"="Sacramento", "San"="San Antonio", "Tor"="Toronto", 
+              "Uta"="Utah", "Was"="Washington")
+
+df23$Team <- recode(df23$Team, !!!team_map)
+
+df23$Season <- "22-23"
+df24$Season <- "23-24"
+df25$Season <- "24-25"
+df26$Season <- "25-26"
+
+nba_all <- bind_rows(df23, df24, df25, df26)
+nba_all$Label <- paste0(nba_all$Team, " (", nba_all$Season, ")")
+
+
+```
+
+
+```{r}
+nba_remove <- nba_all %>% 
+  select(-(c(Rank, Team, Conf, Division, GP, W, L, WIN., eWIN., pWIN., STRK, Season, Label)))
+scaled_data <- scale(nba_remove)
+
+
+```
+
+###PCA
+
+```{r}
+pca <- prcomp(scaled_data)
+summary(pca)
+pc_scores <- pca$x[, 1:7] # for k-means mixed with pca
+pca$rotation
+```
+```{r}
+fviz_pca_var(pca)
+
+```
+
+
+### K-Means clustering
+
+K-means is used for clustering data into K distinct groups based on similarity. The algorithm works by grouping up observations into clusters where each observation belongs to the cluster with the nearest mean. Two methods that were used to find k is the elbow method and silhouette method. The elbow method uses a simple metric to evaluate how good clustering outcome is for various values of K and finding the elbow point determines the number for K. Silhouette method is one many algorithms to find optimal value for K. it uses a "similarity check" to see if it belongs in a cluster.   
+
+```{r}
+fviz_nbclust(scaled_data, kmeans, method = "silhouette") +
+ggtitle("Silhouette method")
+```
+
+```{r}
+set.seed(123)
+
+fviz_nbclust(scaled_data, kmeans, method = "wss") +
+ggtitle("Elbow method (WSS)")
+
+```
+While the Silhouette Method suggested an optimal k = 2, the Elbow Method indicated that k = 3 provided a more descriptive clustering. We chose to proceed with three clusters because it allows us to better differentiate between top-tier teams, mid-tier teams, and low tier teams. 
+
+```{r KMEANS}
+
+rownames(scaled_data) <- nba_all$Label
+set.seed(1)
+km1 <- kmeans(scaled_data, 3, nstart = 20) #keep 3 because it separates different types of teams(op, mid, bad). 
+
+fviz_cluster(km1, data = scaled_data,
+             geom = c("point", "text"),
+             pointsize = 1,
+             labelsize = 8,
+             ggtheme = theme_minimal())
+
+rownames(scaled_data) <- nba_all$Label
+table(km1$cluster)
+which(km1$cluster == 1)
+which(km1$cluster == 2)
+which(km1$cluster == 3)
+
+round(km1$centers, 3)
+#Note: we need pca to reduce correlation
+
+```
+Cluster 1: The Top Tier teams. This group has an average PPG and above-average offensive efficiency, but they play with a below-average pace and defensive. Even though these teams aren't the most "explosive" on the scoreboard, this is actually the top-tier cluster because this is where the real-world champions like the Nuggets and Celtics landed.
+
+Cluster 2: Good stat teams. This group has good offensive and defensive stats along with high points scored per game. These teams have a great tempo and They are definitely high-level teams, but since the champions didn't land here, we can see them as the "flashy" contenders.
+
+Cluster 3: Bottom Tier teams. These teams have an above-average pace and give up a lot of points, but they are poor on offense. Even though they play fast, they aren't efficient enough to actually win games. This puts them in the bottom-tier.
+
+
+```{r KMEANS WITH PCA}
+rownames(pc_scores) <- nba_all$Label
+set.seed(1)
+km_pca <- kmeans(pc_scores, centers = 3, nstart = 20)
+fviz_cluster(km_pca, data = pc_scores, labelsize = 1.5,
+             ggtheme = theme_minimal())
+table(km_pca$cluster)
+which(km_pca$cluster == 1)
+which(km_pca$cluster == 2)
+which(km_pca$cluster == 3)
+round(km_pca$centers, 3)
+```
+"Interestingly, our Real-World Validation revealed that the 2022-23 Denver Nuggets and 2023-24 Boston Celtics landed in Cluster 1. This suggests that Cluster 1 represents the 'Championship Archetype.' While these teams may not play at the league's fastest pace, their superior efficiency metrics (captured in PC1) distinguish them from the high-volume but less consistent teams in Cluster 2."
+
