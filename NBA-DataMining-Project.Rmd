@@ -1,0 +1,211 @@
+---
+title: "NBA-Data-Mining-Project"
+author: "Dirk DeLozier, Luis Orellana, Ben Park"
+date: "2026-05-01"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+
+library(tidyverse)
+library(factoextra)
+library(gridExtra)
+```
+
+## Introduction:
+ The motivation behind this project is to understand what truly separates championship‑level NBA teams from the rest of the league. Its not always clear which metrics matter the most when it comes to winning the championship. Rather than focusing on traditional metrics like win-loss records, our goal is to use unsupervised learning to uncover the underlying performance patterns that consistently appears in elite teams. This project analyzes four seasons of advanced NBA team statistics using unsupervised learning techniques to identify the performance patterns most strongly associated with championship‑level teams. We aim to uncover the underlying statistical analysis that separate elites team to mid-tier teams and lower performing teams. Our data set includes four seasons of advance NBA team statistics with 28 columns in total. These variables consist of Pace, Team, Points (scored per game and allowed per game),  Offensive Efficiency, Defensive Efficiency, Strength of Schedule, Wins (prediction and actual), Losses and other variables. 
+
+
+## Methods:
+  The methods we chose for our analysis consist of performing Principle Component Analysis, followed by K-Means Clustering and Hierarchical Clustering. To determine the appropriate number of clusters, we applied both the Elbow Method and the Silhouette Method to the scaled dataset. We also applied hierarchical clustering using Ward’s method to compare the structure of the clusters. After clustering, we reintroduced the win‑percentage variable (which was not used in training) to evaluate how well the unsupervised groups aligned with actual team success. Our goal is to take an unsupervised approach to advanced NBA team statistics to determine which had the most impact on higher win totals for the previous 4 seasons.
+ 
+ To ensure an unsupervised approach, we removed all outcome-based variables such as Win Percentage, Rank, and Total Wins. To scale this data properly, character variables and GP (Games Played) were removed to prevent any error in scaling. This prevents the model simply grouping teams by their win and loss record. Instead, our model clusters teams based on their on-court performance. Because each team appears multiple times across seasons, we created a combined label containing the team name and season to clearly identify each observation. This allows us to determine which playing styles are most common among championship‑winning teams without the model “knowing” their win–loss record beforehand.
+
+```{r Data Formatting, include=FALSE}
+df23 <- read.csv("2022-2023 NBA Team Stats - Sheet1.csv")
+df24 <- read.csv("2023-2024 NBA Team Stats - Sheet1.csv")
+df25 <- read.csv("2024-2025 NBA Team Stats - Sheet1.csv")
+df26 <- read.csv("2025-2026 NBA Team Stats - Sheet1.csv")
+
+
+team_map <- c("Atl"="Atlanta", "Bos"="Boston", "Bro"="Brooklyn", "Cha"="Charlotte", 
+              "Chi"="Chicago", "Cle"="Cleveland", "Dal"="Dallas", "Den"="Denver", 
+              "Det"="Detroit", "Gol"="Golden State", "Hou"="Houston", "Ind"="Indiana", 
+              "Lac"="LA Clippers", "Lal"="LA Lakers", "Mem"="Memphis", "Mia"="Miami", 
+              "Mil"="Milwaukee", "Min"="Minnesota", "Nor"="New Orleans", "Nyk"="New York", 
+              "Okc"="Oklahoma City", "Orl"="Orlando", "Phi"="Philadelphia", "Pho"="Phoenix", 
+              "Por"="Portland", "Sac"="Sacramento", "San"="San Antonio", "Tor"="Toronto", 
+              "Uta"="Utah", "Was"="Washington")
+
+
+df23$Season <- "22-23"
+df24$Season <- "23-24"
+df25$Season <- "24-25"
+df26$Season <- "25-26"
+
+df23 <- df23 %>%
+  mutate(Team = team_map[Team] %>% coalesce(Team)) 
+
+nba_all <- bind_rows(df23, df24, df25, df26)
+nba_all$Label <- paste0(nba_all$Team, " (", nba_all$Season, ")")
+
+
+nba_remove <- nba_all %>% 
+  select(-(c(Rank, Team, Conf, Division, GP, rSoS, W, L, WIN., eWIN., pWIN., STRK, Season, Label)))
+scaled_data <- scale(nba_remove)
+
+rownames(scaled_data) <- nba_all$Label
+
+```
+
+
+## PCA:
+
+ The summary of the principle components of our scaled data shows us some important information. Notably the proportion of variance and cumulative proportion for each principle component added. At an initial glance, it looks like 3 or 7 principle components might be ideal. The summary shows us the first two principle components account for approximately 68% of the explained variance within the data.
+
+```{r}
+pca_total <- prcomp(scaled_data)
+summary(pca_total)
+```
+
+ In order to get a more accurate level of component reduction, we now check the skree plot which plots principle components against the amount of variance. We look for the elbow in this graph which looks like it could be at 2, 3, or even 8 depending how much reduction we want. I also included another plot which shows the percentage of explained variance against the dimensions or principle components.
+
+```{r}
+pca_propgraph <- fviz_eig(pca_total, addlabels = TRUE, main="Proportion of Explained Variances")
+pca_propgraph
+```
+
+ Now we take a look at the biplot, which shows us a graph of principle component 1 versus component 2, as well as the vectors of the data used to create the principle components. From this plot we can gather that we have a good spread between our principle component values as well as direction between our statistics used for analysis.
+
+```{r, warning = FALSE}
+fviz_pca_biplot(pca_total, scale = 1, cex = c(0.5, 0.9), col.ind = nba_all$Team, geom.ind = "point", pointshape = 19, pointsize = 1.5)
+```
+
+ Here we can tell which statistics have a higher bearing on each of the first 4 principle components. The higher the magnitude of the number, the greater amount of variance explained for that component.
+ For PC1, we have Point Differential, Efficiency Differential ([Total Offensive Efficiency - Total Defensive Efficiency]/Games Played), and Schedule Adjusted Rating (A team evaluation metric based on team efficiency differential adjusted for strength of schedule) having the highest impact, but a few other stats are not far behind. For PC2, we have Points Per Game, Points Allowed Per Game, and Pace of Play per 48 Minutes, as the major contributors. PC3 contains chiefly Consistency Rating and A4F (adjusted four weighted factors for differentials of offensive and defensive metrics). PC4 is almost entirely a stat named Achievement Level in Terms of Wins (a differential between actual and expected winning percentages).
+
+```{r}
+pca_total$rotation[,1:4]
+```
+
+## K-Means :
+
+ K-means is used for clustering data into K distinct groups based on similarity. The algorithm works by grouping up observations into clusters where each observation belongs to the cluster with the nearest mean. Two methods that were used to find k is the elbow method and silhouette method. The elbow method uses a simple metric to evaluate how good clustering outcome is for various values of K and finding the elbow point determines the number for K. Silhouette method is one many algorithms to find optimal value for K. it uses a "similarity check" to see if it belongs in a cluster.
+
+```{r}
+fviz_nbclust(scaled_data, kmeans, method = "silhouette") +
+ggtitle("Silhouette method")
+```
+
+```{r}
+set.seed(123)
+
+fviz_nbclust(scaled_data, kmeans, method = "wss") +
+ggtitle("Elbow method (WSS)")
+
+```
+
+ While the Silhouette Method suggested an optimal k = 2, the Elbow Method indicated that k = 3 provided a more descriptive clustering. We chose to proceed with three clusters because it allows us to better differentiate between top-tier teams, mid-tier teams, and low tier teams.
+
+```{r KMEANS}
+
+set.seed(1)
+km1 <- kmeans(scaled_data, 3, nstart = 20) #keep 3 because it separates different types of teams(op, mid, bad). 
+
+fviz_cluster(km1, data = scaled_data,
+             geom = c("point", "text"),
+             pointsize = 1,
+             labelsize = 5,
+             ggtheme = theme_minimal())
+```
+
+ From the table below we get:
+Cluster 1: Has average PPG and above average offense and defense with a below average pace.
+Cluster 2: Has good offense, defense, points scored per game. teams in this cluster has good tempo and offense and defense.
+Cluster 3: Has above average pace, points allowed per game but poor in offense and defense.
+
+ The teams in cluster 1 are not the fastest, but they are efficient, balanced, and consistent, which means this team is the elite team. Cluster 2 tell us all values are close to zero, meaning these teams are balanced but not dominant which means cluster 2 contains mid-tier teams. Cluster 3 are teams that play fast but poor in defense and offense which means they are the bottom tier teams.
+
+```{r}
+rownames(scaled_data) <- nba_all$Label
+# Add cluster labels to the dataset
+nba_all$Cluster <- km1$cluster
+
+# Create a simple table with Team + Season + Cluster
+cluster_table <- nba_all[, c("Team", "Season", "Cluster")]
+
+# Split into three tables
+cluster1_table <- subset(cluster_table, Cluster == 1)
+cluster2_table <- subset(cluster_table, Cluster == 2)
+cluster3_table <- subset(cluster_table, Cluster == 3)
+round(km1$centers, 3)
+```
+
+ We added a column to the original dataset to calculate the team win average for each cluster and found that cluster 1 has a high win rate compare to cluster 2 and 3. It tell us that cluster 1 is the the strongest cluster, with the highest average win percentage of 62.2% and containing all recent championship teams (Boston, Denver, Oklahoma City). 
+
+```{r}
+nba_all$Cluster_ID <- km1$cluster
+cluster_analysis <- aggregate(cbind(WIN.) ~ Cluster_ID, 
+                              data = nba_all, 
+                              FUN = mean)
+cluster_analysis
+```
+
+
+## Hierarchical Clustering:
+
+```{r HIERARCHICAL CLUSTERING}
+plot_nba_cluster <- function(data_to_cluster, year_label) {
+  numeric_data <- data_to_cluster[, sapply(data_to_cluster, is.numeric)]
+  scaled_data <- scale(numeric_data)
+  
+  d <- dist(scaled_data, method = "euclidean")
+  fit <- hclust(d, method = "ward.D2")
+  
+
+  plot(fit, labels = data_to_cluster$Team, 
+       main = paste("NBA Clusters:", year_label), 
+       xlab = "", sub = "", cex = 0.7)
+}
+```
+
+2022-2023: This season has a balanced tree. The league is divided into two rough halves. These results align with the K-Means results. Cluster 2 was quite large this year. There is a dense middle class of teams all clustering at around 10 height and under, which indicates similar efficiency profiles.
+```{r}
+plot_nba_cluster(df23, "2022-2023")
+```
+
+2023-2024: This year had more polarity. There is a massive vertical stem on the left for the cluster with Charlotte, Memphis, Portland, and Washington. These results can be related to the K-Means cluster 3, which is bottom-tier. The high vertical height for the dendrogram at 25 shows that these teams were statistic orphans, and the model had to go a high distance to link them to the rest of the NBA. 
+```{r}
+plot_nba_cluster(df24, "2023-2024")
+```
+
+2024-2025: There is a clear elite branch for this year. Far right has teams like Indiana, Milwaukee, and New York grouped. We noted PC2 is driven by Pace and PPG. This tree shows teams branching based on those factors. Teams on the far left such as Philadelphia and Brooklyn are separated early. This is likely due to low Pace and poor Efficiency, which our K-means flagged for bottom-tier.
+```{r}
+plot_nba_cluster(df25, "2024-2025")
+```
+
+2025-2026: This is a distinct plot. We can envision 3 splits at around height 15. This relates to our results with K-means k=3. The left branch has bottom tier teams isolated by the high height. The center branch has mid-tier teams. The right branch has elite teams that the PCA identified having the highest efficiency differential. 
+```{r}
+plot_nba_cluster(df26, "2025-2026")
+```
+
+ PC1 and PC2 are the main drivers of data, which can be seen in the dendrograms. Vertical height is related to PC1. Teams that are way up or way out on their own branches are usually there because their PC1 scores are extreme. Horizontal grouping is related to PC2. Teams that are grouped at low heights likely have similar pace and point profiles. 
+
+
+## Results:
+
+PCA:
+ Considering the first four Principle Components, which accounts for approximately 87% of the variance between the data, most of the contributing statistics in our experiment contributed statistically significant amounts to the prediction of a team's win total. The lone exception was PC3, whose loadings are primarily composed of Consistency Rating and Adjusted Four Factors. Therefore, we could determine that these two statistics did not have significant impact on determining a team's win total.
+
+K-Means:
+ Using the Elbow Method and Silhouette Method, we chose k = 3 as the best number of clusters. After running K‑means on the scaled dataset, we ended up with three clear groups of NBA teams. Based on the cluster centers, Cluster 1 represents the elite teams, Cluster 2 represents the mid‑tier teams, and Cluster 3 represents the below‑average teams. To check if the clustering made sense, we added win percentage back into the data and calculated the average win rate for each group. Cluster 1 had a 62% win rate, Cluster 2 had 53%, and Cluster 3 had 29%. We also checked where the past four championship teams landed, and all of them were in Cluster 1. This confirmed that the clustering lined up with real team performance.
+
+Hierarchical:
+ The plots confirm the K-means three cluster solution is stable. The dendrograms show that bottom-tier teams are more statistically isolated than elite and mid-tier teams. This may show that in the modern NBA, it is easier to be average or good than it is to be elite. However, being bad creates a distinct signature that the model easily catches.
+
+
+## Conclusion:
+
+ In conclusion, the results from our K-means and Hierarchical clustering did successfully isolate the teams that had poor win totals. Our third cluster in our K-means analysis had a 29% win rate which was much lower than the other two clusters. The hierarchical clustering analysis isolated the "lottery" or bottom win total teams in each year it was applied to the data. It also successfully grouped the NBA champions and good playoff teams closely for each year of our data. The principle component analysis did not yield as striking results, but it did isolate two variables that contributed very little to predicting win totals, which were Consistency and Adjusted Four Factors. The clustering methods were successful in isolating the teams who had high win totals from the low win total teams, as well as isolating the championship winning teams from the bottom teams in the league.
+
+ 
